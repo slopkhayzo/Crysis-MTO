@@ -23,13 +23,13 @@ Crysis 1.2.1 (build 6156) for Windows: the 32-bit game (`Bin32`) and the 64-bit 
 | Release | Status |
 | --- | --- |
 | GOG | Reference build: benchmarked on eight levels, played from the first level through Assault |
-| Steam | The same game files as GOG's, other launchers (see below). Tested with benchmarks, not played yet |
+| Steam | The same game files as GOG's, other launchers (see below). Tested with benchmarks, and a short play session with the 64-bit game through Steam's own launcher |
 
 **The Steam release** comes with Crytek's original launchers instead of [C1-Launcher](https://github.com/ccomrade/c1-launcher), which the GOG release ships:
 
 - With them, Ultimate ASI Loader needs `version.ini` beside `version.dll` (in the archive with the loader since v1.0.3): without it the loader never loads the plugin, and there is no `optiperf.log`. With a loader of your own, set `DontLoadFromDllMain=0` under `[GlobalSets]` in its ini.
 - Steam's Play button asks which launch option to start. "Play Crysis" is the 32-bit game (`Bin32\Crysis.exe`), which gets the particle fix and the allocator only (see [What it does](#what-it-does)).
-- The unnamed option below it is the 64-bit game, which crashed about 10 seconds after it started in our tests, with or without the mod, and the same with `crysis64.exe` started directly. `Bin64\Crysis.exe` is a SecuROM launcher that leaves a token for `crysis64.exe`; the 64-bit `CrySystem.dll` checks it and, when the check fails, turns on the processor's floating-point exceptions, so the game stops at its first rounded result. C1-Launcher skips that check: replace `Bin32\Crysis.exe` and `Bin64\Crysis.exe` with its two files, then start `Bin64\Crysis.exe`. That is the GOG release's setup, and the whole mod works with it.
+- The unnamed option below it is the 64-bit game. `Bin64\Crysis.exe` is a SecuROM launcher that leaves a token for `crysis64.exe`; the 64-bit `CrySystem.dll` checks it at the end of its start-up and, when the check fails, turns on the processor's floating-point exceptions, so the game stops at its first rounded result, about 10 seconds in. In our tests the check failed every time, with or without the mod, and the same with `crysis64.exe` started directly. From v1.0.4 the plugin skips the check as C1-Launcher does, so the 64-bit game runs from Steam's own option with the mod installed (with the `version.ini` above: the plugin has to be loaded before `CrySystem.dll` starts up). Without the mod, C1-Launcher fixes it as well: replace `Bin32\Crysis.exe` and `Bin64\Crysis.exe` with its two files, then start `Bin64\Crysis.exe`. That is the GOG release's setup, and the whole mod works with it too.
 
 **[CryMP's client](https://github.com/crymp-net/crymp-client)**, the community's multiplayer client (v27 tested), works from v1.0.2; v1.0.1 can crash under it with the render thread on. Install the mod as below and start `CryMP-Client64.exe` as usual (DX10, its default on Windows 10). Everything works as with the game's own launcher, except the particle emitters' worker threads: CryMP brings its own physics and sound, so those stay on the main thread by themselves (`optiperf.log` says so). Against CryMP without the mod, in the benchmarks: Contact ×1.5 (153 to 229 fps), Recovery ×1.32 (87 to 114 fps). `CryMP-Client32.exe` gets the particle fix and the allocator, as the 32-bit game does.
 
@@ -45,6 +45,7 @@ There are no version or hash checks. Before installing a hook, each part finds t
 | **Character animation on workers** | 64-bit, DX10 | The characters' poses (their forward kinematics) are made at once by worker threads at the end of the entity update, instead of in each character's own update. The game's logic reads each pose, and the movement its animation drives, one frame late; what is drawn is current, and the player's own character and weapons are unchanged. About 0.1–0.3 ms a frame in fights (estimated from a play session), less in the benchmarks. |
 | **Particle fix** | all | Replaces a quadratic search in the renderer's particle batching. The ice benchmark: +27–31 % average fps, minimums 2.3–5.6× higher. |
 | **Allocator** (mimalloc) | all | Removes the engine allocator's global lock, and makes the 64-bit game run (it crashed at level load). |
+| **SecuROM check skipped** | 64-bit | The Steam release's 64-bit game crashed about 10 seconds in, with or without the mod: a leftover SecuROM check in `CrySystem.dll` fails with Steam's own launchers and turns on the processor's floating-point exceptions. Skipped as C1-Launcher does: with Steam's 64-bit launcher, Contact's and Recovery's benchmarks play through; with the check left in, the game crashed 14 seconds after it started. |
 
 Measured on 8 cores of an i9-13900K (in a VM) with an RTX 4090, at 1080p and Very High settings. With the game held to fewer processors (village's benchmark, against the allocator alone on the same processors): 4 cores with both their threads ×1.42, one thread on each of 4 cores ×1.32, 2 cores ×1.25.
 
@@ -81,7 +82,7 @@ The script builds the Release binaries (`-SkipBuild` packages those already in `
 1. Close Crysis.
 2. Take the archive with the loader (`Crysis-MTO-v1.0.3-with-Ultimate-ASI-Loader-v9.7.4.zip`), unless the game already has an ASI loader in `Bin32` and `Bin64`: then the plugin-only one (`Crysis-MTO-v1.0.3-plugin-only.zip`).
 3. Extract it into the Crysis folder (the one that contains `Bin32`, `Bin64` and `Game`). `Bin32` and `Bin64` each get `optiperf.asi` and `optiperf.ini`, and from the archive with the loader `version.dll` and its settings, `version.ini`. If the game already has a loader, don't overwrite it: copy only `optiperf.asi` and `optiperf.ini` (with the Steam release, see [Compatibility](#compatibility) for the loader's setting). If another mod's `version.dll` isn't an ASI loader, rename this one to `winmm.dll` and `version.ini` to `winmm.ini` (both names work).
-4. Start the game as usual, or CryMP's `CryMP-Client64.exe` (see [Compatibility](#compatibility)). The render thread and the worker threads need the 64-bit game with DX10: GOG Galaxy's Play button starts the 32-bit DX9 game, so choose "Crysis x64 DX10" from its launch options. On Steam, "Play Crysis" starts the 32-bit game too, and the Steam release's 64-bit game needs C1-Launcher (see [Compatibility](#compatibility)).
+4. Start the game as usual, or CryMP's `CryMP-Client64.exe` (see [Compatibility](#compatibility)). The render thread and the worker threads need the 64-bit game with DX10: GOG Galaxy's Play button starts the 32-bit DX9 game, so choose "Crysis x64 DX10" from its launch options. On Steam, "Play Crysis" starts the 32-bit game too: the unnamed option below it starts the 64-bit game (see [Compatibility](#compatibility)).
 
 The plugin writes `optiperf.log` beside `optiperf.asi`: what was patched, why a part stayed off, and, if the game crashes or shows an error, where.
 
@@ -94,6 +95,7 @@ Edit `optiperf.ini` (in `Bin32` and in `Bin64`) while the game is closed. The su
 - `[ShadowPrepass] FlushThreadPlacement=default`: Windows places the main thread and the render thread.
 - `[ParticleUpdate] Mode=off`, `[AnimUpdate] Mode=off`: the particle emitters and the animation back on the main thread.
 - `[Debug] FrameLog=on`: the frame rate, a line a second in `optiperf_frames.csv`, and the average and the 1 % and 0.1 % lows in `optiperf.log`.
+- `[SecuROMCheck] Mode=off`: the 64-bit `CrySystem.dll`'s SecuROM check left in (with the Steam release's own launchers, the 64-bit game then crashes about 10 seconds in).
 
 [src/README.md](src/README.md) lists every setting.
 

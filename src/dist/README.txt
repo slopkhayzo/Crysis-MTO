@@ -19,11 +19,14 @@ The Steam release comes with Crytek's original launchers instead of C1-Launcher,
   ASI Loader), set DontLoadFromDllMain=0 under [GlobalSets] in its ini.
 * Steam's Play button asks which launch option to start: "Play Crysis" is the 32-bit game (Bin32\Crysis.exe),
   which gets the particle fix and the allocator only.
-* The unnamed option below it is the 64-bit game, which crashed about 10 seconds after it started in our tests,
-  with or without this mod, and the same with crysis64.exe started directly: a SecuROM check in the 64-bit
-  CrySystem.dll fails and turns on the processor's floating-point exceptions. C1-Launcher
-  (https://github.com/ccomrade/c1-launcher) skips that check: replace Bin32\Crysis.exe and Bin64\Crysis.exe with
-  its two files, then start Bin64\Crysis.exe. That is the GOG release's setup, and the whole mod works with it.
+* The unnamed option below it is the 64-bit game. A SecuROM check at the end of the 64-bit CrySystem.dll's
+  start-up fails with Steam's launchers and turns on the processor's floating-point exceptions, so the game
+  crashed about 10 seconds after it started in our tests, with or without this mod (the same with crysis64.exe
+  started directly). From v1.0.4 the plugin skips that check, as C1-Launcher does, so the 64-bit game runs from
+  Steam's own option with this mod installed (with version.ini, above: the plugin has to be loaded before
+  CrySystem.dll starts up). Without the mod, C1-Launcher (https://github.com/ccomrade/c1-launcher) fixes it as
+  well: replace Bin32\Crysis.exe and Bin64\Crysis.exe with its two files, then start Bin64\Crysis.exe. That is the
+  GOG release's setup, and the whole mod works with it too.
 
 CryMP's client (the community's multiplayer client, https://github.com/crymp-net/crymp-client; v27 tested)
 works from v1.0.2: install the mod the same way and start CryMP-Client64.exe. Everything works as with the game's
@@ -59,8 +62,8 @@ For either installation:
 1. Close Crysis before copying files.
 2. Start the game as usual (GOG Galaxy, Steam or Crysis.exe, or CryMP's CryMP-Client64.exe). The render thread and
    the worker threads need the 64-bit game with DX10. GOG Galaxy's Play button starts the 32-bit DX9 game: choose
-   "Crysis x64 DX10" from its launch options instead. On Steam, "Play Crysis" starts the 32-bit game too; the
-   Steam release's 64-bit game needs C1-Launcher (see Supported game builds). The 32-bit game and DX9 get the
+   "Crysis x64 DX10" from its launch options instead. On Steam, "Play Crysis" starts the 32-bit game too: the
+   unnamed option below it starts the 64-bit game (see Supported game builds). The 32-bit game and DX9 get the
    particle fix and the allocator only.
 
 Usage
@@ -74,7 +77,8 @@ The supplied configuration (optiperf.ini, in Bin32 and in Bin64) turns everythin
 * the particle fix, which removes a slow search the renderer runs for every particle effect on screen (smoke,
   snow, explosions);
 * the allocator (mimalloc), which removes the engine allocator's global lock and makes the 64-bit game run:
-  unpatched, it crashes when a level loads.
+  unpatched, it crashes when a level loads;
+* on the 64-bit game, SecuROM's check skipped (see the Steam release above).
 
 In a 4-minute play session in Recovery (the same route twice; 64-bit DX10, 1080p Very High, an 8-core i9-13900K,
 an RTX 4090), against the same game with only the allocator: 117 fps on average before, 188 fps after, and the
@@ -83,7 +87,8 @@ slowest 1% of frames at 122 fps instead of 73.
 Each part can be turned off in optiperf.ini: [ParticleBatch] Mode=off; [Allocator] Mode=off; the render thread
 with [ShadowPrepass] FlushThread=main, or everything it prepares with [ShadowPrepass] Mode=off; the two threads'
 own cores with [ShadowPrepass] FlushThreadPlacement=default; the worker threads with [ParticleUpdate] Mode=off and
-[AnimUpdate] Mode=off.
+[AnimUpdate] Mode=off; SecuROM's check stays in with [SecuROMCheck] Mode=off (the Steam release's 64-bit game then
+crashes with its own launchers).
 
 To measure the frame rate, set [Debug] FrameLog=on: a line a second goes to optiperf_frames.csv next to the log
 (the frames, the longest one, the frames paused in a menu), and optiperf.log gets the average, the 1% and 0.1%
@@ -103,10 +108,10 @@ The plugin writes optiperf.log beside optiperf.asi: what was patched, why a part
 crashes or shows an error, where (with the engine's call chain). Check it if the mod doesn't seem to work; if
 there is no optiperf.log at all, the loader didn't load the plugin (with the Steam release: version.ini). With
 any game it should say "particle batch fix installed" and "allocator replaced by mimalloc"; with the 64-bit game
-in DX10 also "flush thread: overlap" and, once a level is running, "the outer flush runs on a worker", "the main
-thread on core", "particle update: mode=on" and "anim update: mode=on". Under CryMP's client the allocator's line
-reads "its six replaced by mimalloc" instead, and the particle update says later that it is off ("physics or sound
-comes from another module than the game's own").
+"SecuROM's check skipped", and in DX10 also "flush thread: overlap" and, once a level is running, "the outer flush
+runs on a worker", "the main thread on core", "particle update: mode=on" and "anim update: mode=on". Under CryMP's
+client the allocator's line reads "its six replaced by mimalloc" instead, and the particle update says later that
+it is off ("physics or sound comes from another module than the game's own").
 
 Uninstallation
 --------------

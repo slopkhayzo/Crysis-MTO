@@ -20,6 +20,7 @@
 #include "frame_probe.h"
 #include "log.h"
 #include "particle_batch.h"
+#include "securom_check.h"
 #include "shadow_prepass.h"
 
 namespace {
@@ -51,6 +52,7 @@ const wchar_t* const kWatchedModules[] = {
 PVOID g_cookie = nullptr;
 
 void DispatchModule(const wchar_t* baseName, char* base, size_t size) {
+    optiperf::SecuROMCheck_OnModuleLoaded(baseName, base, size);
     optiperf::Allocator_OnModuleLoaded(baseName, base, size);
     optiperf::FrameLog_OnModuleLoaded(baseName, base, size);
     optiperf::ParticleBatch_OnModuleLoaded(baseName, base, size);

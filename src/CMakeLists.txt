@@ -72,6 +72,7 @@ set(OPTIPERF_CORE
   optiperf/reflection_prepass.cpp
   optiperf/render_gate.cpp
   optiperf/render_queue.cpp
+  optiperf/securom_check.cpp
   optiperf/shadow_prepass.cpp
   optiperf/skin_prepass.cpp
   optiperf/sys_snapshot.cpp
@@ -120,6 +121,13 @@ target_compile_definitions(particle_batch_test PRIVATE UNICODE _UNICODE WIN32_LE
 target_compile_options(particle_batch_test PRIVATE ${OPTIPERF_CXX_FLAGS})
 target_link_libraries(particle_batch_test PRIVATE mimalloc-static minhook_static)
 add_test(NAME particle_batch COMMAND particle_batch_test)
+
+# SecuROM's check skipped as in the game, on the game's own 64-bit CrySystem.dll (and Warhead's, which has none)
+add_executable(securom_check_test tests/securom_check_test.cpp ${OPTIPERF_CORE})
+target_compile_definitions(securom_check_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(securom_check_test PRIVATE ${OPTIPERF_CXX_FLAGS})
+target_link_libraries(securom_check_test PRIVATE mimalloc-static minhook_static)
+add_test(NAME securom_check COMMAND securom_check_test)
 
 # Shadow pre-pass: list handling on synthetic data, and locating its code in the game's x64 DX10 renderer
 add_executable(shadow_prepass_test tests/shadow_prepass_test.cpp ${OPTIPERF_CORE})

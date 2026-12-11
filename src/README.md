@@ -8,6 +8,7 @@ This file and the code's comments refer to `research/` (the plan, the findings b
 |---|---|---|
 | Particle batch fix | O(N²) search in `EF_AddParticlesToScene` replaced by a hash index with identical results | x86 + x64, DX9 + DX10 |
 | Allocator | CrySystem's `CryMalloc`/`CryFree`/`CryRealloc` replaced by mimalloc (no global lock); on x64, engine memory kept below 4 GB, which makes the 64-bit game run | x86 + x64 |
+| SecuROM check | The 64-bit `CrySystem.dll`'s leftover SecuROM check, which fails with the Steam release's own launchers and then turns on every floating-point exception (the game died about 10 s in), filled with NOPs as C1-Launcher does (`[SecuROMCheck] Mode=skip`) | x64 |
 | Diagnostics | Logs crash-type exceptions, error boxes and `ExitProcess` with the engine call chain; records the engine's thread names | x86 + x64 |
 | Call tracer (developer tool, off by default) | Counts calls through the engine's vtables per method, caller, call site and thread (x86: also times them); used to map the render-thread boundary | renderer: x86 DX10 + x64; all modules: x64 |
 | Shadow pre-pass (Phase 2) | Renders the shadow casters before the renderer's flush instead of inside it, and replays their output into each shadow map; the first step towards a render thread, no speed-up on its own | x64 DX10 |
@@ -19,7 +20,7 @@ This file and the code's comments refer to `research/` (the plan, the findings b
 | Animation update | The characters' forward kinematics made at once by worker threads at the end of the entity update, one step late for the game's logic (`[AnimUpdate]`) | x64 DX10 |
 | Frame log (off by default) | The frame rate a second, the average and the lows (`[Debug] FrameLog`) | x64 (x86 untested) |
 
-Everything from the shadow pre-pass down, except the frame log, is off in the code's defaults and turned on by the package's `optiperf.ini`.
+The SecuROM check and everything from the shadow pre-pass down, except the frame log, are off in the code's defaults and turned on by the package's `optiperf.ini`.
 
 **Supported:** Crysis 1.2.1 (build 6156, GOG/Steam). There are **no version or hash checks.** Each patch finds its target by byte pattern and verifies it once at hook time:
 
@@ -33,7 +34,7 @@ If anything differs, only that patch stays off, and `optiperf.log` says why.
 
 Run `package.ps1`, or take a release archive, and extract it into the Crysis folder. `Bin32` and `Bin64` each get `optiperf.asi` and `optiperf.ini`, and from the archive with the loader `version.dll` (Ultimate ASI Loader v9.7.4); the plugin-only archive is for a game that already has an ASI loader. Both archives' `README.txt` comes from [dist/README.txt](dist/README.txt).
 
-UAL is installed as `version.dll` because `CrySystem.dll` imports that name (so do `winmm.dll`/`wininet.dll`), so the loader comes in with the first engine DLL. In practice UAL loads plugins after CrySystem and the renderer are mapped (it waits for game code to run). The plugin therefore patches whatever is already loaded and watches for later loads; the allocator copes with blocks allocated before it was installed.
+UAL is installed as `version.dll` because `CrySystem.dll` imports that name (so do `winmm.dll`/`wininet.dll`), so the loader comes in with the first engine DLL. By default UAL loads the plugins at the executable's next call to one of the kernel32 functions it patched in the executable's imports; Crytek's own launchers (the Steam release's) never make one after that, so the archive's `version.ini` (`DontLoadFromDllMain=0`, since v1.0.3) makes UAL load them from its own DllMain instead, while `CrySystem.dll` is being loaded: mapped, not yet started. The plugin therefore patches whatever is already loaded and watches for later loads; the allocator copes with blocks allocated before it was installed, and the SecuROM check is skipped before CrySystem's start-up reaches it.
 
 ## Build and test (developers)
 
@@ -45,6 +46,7 @@ Needs Visual Studio 2022+ with the C++ x86/x64 tools (CMake and Ninja come with 
 .\build\x64\allocator_test.exe             # allocator outside the game: layout, realloc, x64 below-4 GB guarantee, pins, the executable's mode
 .\build\x86\calltrace_test.exe             # call tracer outside the game (x64: build\x64\...)
 .\build\x64\shadow_prepass_test.exe        # Phase 2: list handling, vtable counter, its code in Bin64's renderer and 3D engine
+.\build\x64\securom_check_test.exe         # the SecuROM check skipped in Bin64's CrySystem.dll (and Warhead's, which has none)
 .\package.ps1 -Version 1.0.2               # Release build + dist\Crysis-MTO-v1.0.2-plugin-only.zip and
                                            # -with-Ultimate-ASI-Loader-v9.7.4.zip (-SkipBuild: the binaries in build\release)
 ```
@@ -66,6 +68,7 @@ Needs Visual Studio 2022+ with the C++ x86/x64 tools (CMake and Ninja come with 
 | `[Allocator] Mode` | `mimalloc` · `off` | `OPTIPERF_ALLOCATOR` |
 | `[Allocator] LowMemoryMB` | x64 reservation below 4 GB, default 1536 | |
 | `[Allocator] Owners` | `off` · `on` (x64, a diagnostic: each block keeps the code that allocated it; the pointer census needs it) | `OPTIPERF_ALLOCATOR_OWNERS` |
+| `[SecuROMCheck] Mode` | `off` (default; with the check found, the log says it was left in) · `skip` (x64, set in the package's `optiperf.ini`: the 64-bit `CrySystem.dll`'s SecuROM check filled with NOPs when the DLL is loaded, as C1-Launcher does; NOPs there already, from C1-Launcher or CryMP's client: nothing to do) | `OPTIPERF_SECUROM_CHECK` |
 | `[Debug] Diagnostics` | | `OPTIPERF_DIAGNOSTICS` |
 | `[Debug] NoDialogs` | log and auto-answer error boxes (set by `run_bench.ps1`) | `OPTIPERF_NO_DIALOGS` |
 | `[Debug] FramePhases` | `off` · `on` (x64, a diagnostic: the main thread's frame timed by phase, and marked in call traces) | `OPTIPERF_FRAME_PHASES` |
@@ -133,6 +136,14 @@ A diagnostics run showed that the 64-bit engine also truncates heap pointers *ou
 - free regions are found with `VirtualQuery` and the largest ones are reserved from the top;
 - mimalloc may neither reserve new arenas elsewhere (`arena_reserve=0`) nor fall back to the OS (`disallow_os_alloc`);
 - when the reservation fills up, more is reserved below 4 GB.
+
+**SecuROM check** (`securom_check.cpp`). At the end of the system's start-up (`CSystem::Init`, not in the editor or a dedicated server), the 64-bit `CrySystem.dll` loads `b64.dll` and calls its `chk(1)` (both names built from 2-byte pieces), which reads a token that the Steam release's SecuROM launcher (`Bin64\Crysis.exe`, which starts `Crysis64.exe`) leaves in the registry. When `chk` returns anything but 0, or the DLL or the function is missing, CrySystem calls `_controlfp(0, _MCW_EM)`: every floating-point exception on, and the game dies at its first inexact result, about 10 s in (`0xC000008F`). With the Steam release's own launchers it failed every time on the test machine, without the mod too. C1-Launcher (`MemoryPatch::CrySystem::RemoveSecuROM`, the GOG release's `Crysis.exe`) and CryMP's client fill those 22 bytes (`+0x470B9` in build 6156) with NOPs; `Mode=skip` does the same when the DLL is loaded, before its start-up runs. Before writing it checks:
+
+- the bytes (`call <the check>; test eax,eax; je over; mov edx,8001Fh; xor ecx,ecx; call [<import>]`) occur once in CrySystem's code, between a jump that skips exactly them and the function's `mov al,1`;
+- the indirect call's slot is CrySystem's import of `_controlfp`, by the import directory's names (so before the imports are bound too);
+- the called function calls `LoadLibraryA`, `GetProcAddress` and `FreeLibrary` through CrySystem's imports.
+
+The 22 bytes hold relative operands only, so relocation never touches them (the loader's notification can come before it). NOPs there already: nothing to do. The 32-bit `CrySystem.dll` has no such check, and neither has Crysis Warhead's 64-bit one (build 711). The test (`securom_check_test.cpp`) runs it on the game's own DLL mapped without running it: found at `+0x470B9`, the 22 bytes NOPs and nothing else changed, found skipped on a second pass, refused after a one-byte change, and nothing found in Warhead's.
 
 **Call tracer** (`calltrace.cpp`, `calltrace_x64.asm`; results in `research/docs/renderer-boundary.md`).
 
