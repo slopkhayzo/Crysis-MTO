@@ -22,13 +22,19 @@
 //
 // 64-bit: the engine also truncates heap pointers outside the allocator (CrySystem's own init writes through a pointer
 // cut to 32 bits), so all engine memory is kept below 4 GB: mimalloc only uses address space reserved there.
+// The reservation is made at the plugin's start, before Direct3D and the graphics driver allocate: the OS hands this
+// process memory bottom-up, so they take whatever is still free below 4 GB first. With high-resolution textures
+// (texture mods) they took it all while harbor loaded (the driver's blocks, copies of the textures, the shader cache's
+// mapping: over 2 GB), a refill then found no room, the engine got memory above 4 GB and crashed; 3072 MB reserved up
+// front leaves them about 700 MB below 4 GB, and they put the rest above it, which they handle (1536 MB until v1.0.5).
 //
 // Owner tags (x64, a diagnostic, off by default: the pointer census, census.cpp): each block keeps the address of the
 // code that allocated it (CryMalloc's caller; CryRealloc's for a block it moved) in the mimalloc block's first 8 bytes,
 // before the header, which nothing else uses. A freed block's first bytes are mimalloc's free-list link instead.
 //
 // [Allocator] Mode = mimalloc (default) | off            (env OPTIPERF_ALLOCATOR)
-//             LowMemoryMB = 1536  (x64: address space reserved below 4 GB up front; more is added on demand)
+//             LowMemoryMB = 3072  (x64: address space reserved below 4 GB up front; more is added on demand while there
+//                                  is room; env OPTIPERF_ALLOCATOR_LOW_MB)
 //             Owners = off (default) | on                (env OPTIPERF_ALLOCATOR_OWNERS)
 
 #include "allocator.h"
@@ -505,7 +511,7 @@ void Allocator_OnModuleLoaded(const wchar_t* baseName, char* base, size_t /*size
         Log("CrySystem.dll: allocator replacement not applied: %s does not look as expected", bad);
         return;
     }
-    const size_t lowMb = size_t(_wtoi(ConfigString(L"Allocator", L"LowMemoryMB", L"OPTIPERF_ALLOCATOR_LOW_MB", L"1536").c_str()));
+    const size_t lowMb = size_t(_wtoi(ConfigString(L"Allocator", L"LowMemoryMB", L"OPTIPERF_ALLOCATOR_LOW_MB", L"3072").c_str()));
     if (!ConfigureMimalloc(lowMb)) {
         Log("CrySystem.dll: allocator replacement not applied: could not reserve address space below 4 GB");
         return;

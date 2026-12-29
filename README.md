@@ -37,6 +37,8 @@ Crysis 1.2.1 (build 6156) for Windows: the 32-bit game (`Bin32`) and the 64-bit 
 
 There are no version or hash checks. Before installing a hook, each part finds the game code it changes by its byte pattern and verifies it: offsets read from the matched code must agree wherever they appear, and the functions it calls are matched by their own patterns. If anything differs, only that part stays off, `optiperf.log` says why, and the game runs as usual. The release notes list the SHA-256 of the reference build's files that the supplied settings change. Mods that replace `CryGame.dll` (most single-player mods) haven't been tested with this version.
 
+**Texture mods.** With "Original Style HD" and "Graphical Fidelity Levels" installed, the 64-bit game crashed loading harbor with v1.0.4: the graphics driver had taken the memory below 4 GB that the engine needs. From v1.0.5 the plugin sets 3072 MB of it aside for the engine when the game starts (`[Allocator] LowMemoryMB`, 1536 before), and the level loads; with v1.0.4, set `LowMemoryMB=3072` in `Bin64\optiperf.ini`. The 32-bit game didn't crash with them either way.
+
 ## What it does
 
 | | Game builds | Effect (measured) |

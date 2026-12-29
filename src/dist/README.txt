@@ -49,6 +49,11 @@ by its byte pattern and checks it. If something differs (another mod changed it,
 part stays off, optiperf.log says why, and the game runs as usual. Mods that replace CryGame.dll (most
 single-player mods) haven't been tested with this version.
 
+Texture mods: with "Original Style HD" and "Graphical Fidelity Levels" installed, the 64-bit game crashed loading
+harbor with v1.0.4. The graphics driver had taken the memory below 4 GB that the engine needs. From v1.0.5 the plugin
+sets 3072 MB of it aside for the engine when the game starts ([Allocator] LowMemoryMB, 1536 before), and the level
+loads. With v1.0.4, set LowMemoryMB=3072 in Bin64\optiperf.ini. The 32-bit game didn't crash with them either way.
+
 Choose an installation
 ----------------------
 Archive with Ultimate ASI Loader:
