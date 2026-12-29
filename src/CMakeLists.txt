@@ -78,6 +78,7 @@ set(OPTIPERF_CORE
   optiperf/sys_snapshot.cpp
   optiperf/traversal_census.cpp
   optiperf/traversal_record.cpp
+  optiperf/vr_mod.cpp
 )
 
 # The ASI plugin: a DLL with the .asi extension, loaded by an ASI loader (or injected by optiperf_launch.exe)

@@ -18,9 +18,10 @@ This file and the code's comments refer to `research/` (the plan, the findings b
 | Thread placement | The main thread and the render thread on a physical core each, the process's other threads kept off both (`FlushThreadPlacement=apart`) | x64 DX10 |
 | Particle update | The 3D engine's particle emitters updated at once by worker threads and the main thread (`[ParticleUpdate]`) | x64 DX10 |
 | Animation update | The characters' forward kinematics made at once by worker threads at the end of the entity update, one step late for the game's logic (`[AnimUpdate]`) | x64 DX10 |
+| VR mod support | Under [fholger's Crysis VR mod](https://github.com/fholger/crysis_vrmod), which draws each eye with a flush of its own and hands both to the headset itself, the render thread and the shadow maps' parts stay off; the particle and animation workers, the particle fix and the allocator stay on (`[VRMod]`) | x64 DX10 (the 32-bit game: nothing to turn off) |
 | Frame log (off by default) | The frame rate a second, the average and the lows (`[Debug] FrameLog`) | x64 (x86 untested) |
 
-The SecuROM check and everything from the shadow pre-pass down, except the frame log, are off in the code's defaults and turned on by the package's `optiperf.ini`.
+In the code's defaults the SecuROM check and the parts from the shadow pre-pass to the animation update are off, and the package's `optiperf.ini` turns them on; the frame log is off in both; the VR mod's detection is on in both.
 
 **Supported:** Crysis 1.2.1 (build 6156, GOG/Steam). There are **no version or hash checks.** Each patch finds its target by byte pattern and verifies it once at hook time:
 
@@ -69,6 +70,7 @@ Needs Visual Studio 2022+ with the C++ x86/x64 tools (CMake and Ninja come with 
 | `[Allocator] LowMemoryMB` | x64 reservation below 4 GB, default 1536 | |
 | `[Allocator] Owners` | `off` · `on` (x64, a diagnostic: each block keeps the code that allocated it; the pointer census needs it) | `OPTIPERF_ALLOCATOR_OWNERS` |
 | `[SecuROMCheck] Mode` | `off` (default; with the check found, the log says it was left in) · `skip` (x64, set in the package's `optiperf.ini`: the 64-bit `CrySystem.dll`'s SecuROM check filled with NOPs when the DLL is loaded, as C1-Launcher does; NOPs there already, from C1-Launcher or CryMP's client: nothing to do) | `OPTIPERF_SECUROM_CHECK` |
+| `[VRMod] Mode` | `auto` (default: under fholger's VR mod, a loaded module exporting `CryVRInitD3DHooks`, `[ShadowPrepass]` keeps only its `EF_EndEf3D` hook, for the particle and animation workers: no render thread, no shadow-map hooks) · `ignore` (as without it: the headset's picture breaks; for development) | `OPTIPERF_VR_MOD` |
 | `[Debug] Diagnostics` | | `OPTIPERF_DIAGNOSTICS` |
 | `[Debug] NoDialogs` | log and auto-answer error boxes (set by `run_bench.ps1`) | `OPTIPERF_NO_DIALOGS` |
 | `[Debug] FramePhases` | `off` · `on` (x64, a diagnostic: the main thread's frame timed by phase, and marked in call traces) | `OPTIPERF_FRAME_PHASES` |
@@ -249,6 +251,8 @@ The 22 bytes hold relative operands only, so relocation never touches them (the 
 - **`System=on`.** Right before the flush, the 10 getters are called once (the view camera copied); the `CSystem` and `CTimer` objects' vtable pointers are swapped for counting copies whose getter slots answer from that capture until the flush returns. The real-time clock (`GetAsyncCurTime`) is answered by CrySystem's computation, with the timer's base and frequency taken then: the timer's frame start moves the base every frame. The setters' slots (the timer's frame start, scale, pause; `SetViewCamera`) mark it out of date when the flush's thread calls them (another thread's calls, such as the next frame's beside a render thread's flush, don't); other threads and `GetAsyncTime` go to CrySystem. A vtable's length counts slots that lead into any module's code: CryMP's client puts its own functions into two of `CSystem`'s (`Warning` and `GetLocalizationManager`).
 - **`System=verify`.** Like `on`, plus CrySystem's own answer for each call, compared.
 
+**VR mod** (`vr_mod.cpp`; the reduced hook in `shadow_prepass.cpp`). [fholger's Crysis VR mod](https://github.com/fholger/crysis_vrmod) (v1.1.1) starts the game from its own launcher, `CrysisVR.exe` (a C1-Launcher fork), which loads `Mods\VRMod\Bin64\VRMod.dll` (or `Bin32`) before `CrySystem.dll`. The mod hooks `CSystem::Render` and calls the game's twice a frame, once an eye, each with the renderer's flush. It copies each eye's back buffer out of the frame right after that eye, with its own Direct3D 10 calls, skips the second eye's shadow maps from its own hook of `PrepareAllDepthMaps` (`+0xBEE30`), and hands both eyes to the headset (OpenXR) from its hook of the swap chain's `Present`. The render thread would move the flush and the present away from those copies and that hook (v1.0.4 froze at its first frame under the mod), and the shadow pre-pass hooks the same function. So when `CryRenderD3D10.dll` loads, the plugin looks for a loaded module exporting `CryVRInitD3DHooks`. Under it, the shadow pre-pass hooks `EF_EndEf3D` alone, for the particle and animation workers' setup at each outer flush, and installs nothing else of the render thread's. The particle workers sit out the second eye by themselves: the mod sets bit 31 of `e_particles_debug` for it, which the particle manager's update tests before its loop. The report line also says how long the eyes' flushes take a frame: the work a render thread for this frame would take off the main thread, about half of it (5.1 ms of a 10.7 ms frame on island). There is no thread placement under the mod: the main thread alone on a physical core, as `FlushThreadPlacement=apart` places it beside the render thread, made frames about 1.7 ms slower in a test with other programs busy. It wasn't retried and the cause wasn't found: under a CPU load of our own, the flat game's placement lost nothing. Tested with a headless OpenXR runtime of our own (`research/profiling/nullxr`): every frame submitted in order, none discarded, both eyes' pictures right; the frame as long as with the allocator alone, within ±0.5 ms.
+
 ## Results
 
 Built-in CPU timedemos, 1080p Very High, runs 1–3. Raw runs: `research/profiling/results/2026-10-16-particle-batch-fix`, `research/profiling/results/2026-10-16-asi-allocator`.
@@ -292,6 +296,7 @@ Run-to-run spread is about ±3 %. The allocator on its own is neutral in these s
 | `optiperf/flush_thread.*` | the outer flush on a worker thread while the main thread waits, or beside it (the render thread's groundwork) |
 | `optiperf/render_gate.*` | the renderer's gate: every vtable slot through a thunk that makes the main thread's calls wait for a flush running beside it |
 | `optiperf/render_queue.*` | the main thread's renderer calls taken beside the flush and made when it ends |
+| `optiperf/vr_mod.*` | fholger's VR mod found in the process (the reduced hook is in `shadow_prepass.cpp`) |
 | `optiperf/allocator_owners.cpp` | the mimalloc block an address is in, for the allocator's owner tags (reads mimalloc's internal layout) |
 | `launcher/` | development injector |
 | `tests/` | differential test, allocator test, call tracer test (with its test DLL), shadow pre-pass test |

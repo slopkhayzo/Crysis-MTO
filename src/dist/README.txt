@@ -34,6 +34,16 @@ own executable, except the particle emitters' worker threads, which stay off by 
 physics and sound). CryMP-Client32.exe gets the particle fix and the allocator, as the 32-bit game does. Versions
 before 1.0.2 can crash under it with the render thread on.
 
+fholger's Crysis VR mod (https://github.com/fholger/crysis_vrmod; v1.1.1, tested with a simulated headset, not yet
+with a real one) works from v1.0.5; earlier versions freeze at its first frame. Install the mod the same way and
+start CrysisVR.exe as the VR mod says. The VR mod draws the two eyes one after the other in each frame and hands
+them to the headset itself, which the render thread doesn't allow for yet, so the render thread stays off by itself
+under it; the allocator, the particle fix and the worker threads stay on. Without this mod, the 64-bit game through
+the VR mod crashed at the level's start in our tests (see the allocator under Usage); the frame rate in VR is the
+same as with the allocator alone. Close RivaTuner Statistics Server (it comes with MSI Afterburner) before starting
+the VR mod: its overlay takes over the hook the VR mod hands its frames through, and the VR mod stops with "Cannot
+sync textures between the game and the VR runtime".
+
 There are no version or hash checks. Before changing anything, each part of the mod finds the game code it changes
 by its byte pattern and checks it. If something differs (another mod changed it, a different game version), that
 part stays off, optiperf.log says why, and the game runs as usual. Mods that replace CryGame.dll (most
@@ -111,7 +121,9 @@ any game it should say "particle batch fix installed" and "allocator replaced by
 "SecuROM's check skipped", and in DX10 also "flush thread: overlap" and, once a level is running, "the outer flush
 runs on a worker", "the main thread on core", "particle update: mode=on" and "anim update: mode=on". Under CryMP's
 client the allocator's line reads "its six replaced by mimalloc" instead, and the particle update says later that
-it is off ("physics or sound comes from another module than the game's own").
+it is off ("physics or sound comes from another module than the game's own"). Under fholger's VR mod it says "the
+VR mod is loaded" and "hooked for the particle and animation workers' setup alone" instead of the render thread's
+lines.
 
 Uninstallation
 --------------

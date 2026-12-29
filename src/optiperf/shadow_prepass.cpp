@@ -31,6 +31,10 @@
 // Locating: no version or hash checks. Each function and code block the patch relies on is matched by a pattern, the
 // globals and member offsets come from the matched code, and they must agree wherever they appear.
 //
+// Under fholger's Crysis VR mod (vr_mod.h), whose frame renders each eye in turn and hooks PrepareAllDepthMaps itself,
+// only the EF_EndEf3D hook goes in, for the particle and animation workers' setup: none of the parts below, no
+// pre-pass, no render thread.
+//
 // [ShadowPrepass] Mode = off (default) | on | verify | compare     (env OPTIPERF_SHADOW_PREPASS)
 //                 At   = flush (default) | shadows                  (env OPTIPERF_SHADOW_PREPASS_AT)
 
@@ -76,6 +80,7 @@
 #include "traversal_record.h"
 #include "skin_prepass.h"
 #include "sys_snapshot.h"
+#include "vr_mod.h"
 
 namespace optiperf {
 namespace {
@@ -443,6 +448,11 @@ struct State {
     Mode mode = Mode::Off;
     At at = At::Flush;
     bool installed = false;
+    bool vrMod = false;  // under the VR mod: EF_EndEf3D's hook alone, for the workers' setup
+    // under it, the outer flushes' own time (the eyes' render work, which stays on the main thread there) against the
+    // time from each one's entry to the next's, summed over the intervals under 100 ms (no level loads, no menus' waits)
+    uint64_t vrFlushCycles = 0, vrSpanCycles = 0, vrLastEntry = 0, vrLastFlush = 0;
+    uint64_t vrTimed = 0;  // outer flushes timed (two a frame)
     bool omni = false;  // point-light maps too: the code of their side cameras was found
     ShadowPrepassTarget t;
 #ifdef _WIN64
@@ -506,6 +516,21 @@ static_assert(std::size(kAfterSteps) < sizeof(Stats::afterStepCycles) / sizeof(u
 void Report(const char* when) {
     if (!g.installed) return;
     const Stats& s = g.st;
+    if (g.vrMod) {
+        // what a render thread could take from the main thread here: the eyes' flushes, two a frame
+        char eyes[160] = "not timed yet";
+        if (g.vrTimed >= 2 && g.vrSpanCycles) {
+            const double frames = double(g.vrTimed) / 2.0;
+            std::snprintf(eyes, sizeof eyes, "%.2f ms a frame of %.2f (%.0f %%; %llu frames timed)",
+                          double(g.vrFlushCycles) / 3.0e6 / frames, double(g.vrSpanCycles) / 3.0e6 / frames,
+                          100.0 * double(g.vrFlushCycles) / double(g.vrSpanCycles),
+                          static_cast<unsigned long long>(g.vrTimed / 2));
+        }
+        Log("shadow prepass [%s]: under the VR mod: EF_EndEf3D's hook alone (the workers' setup) | outer flushes=%llu "
+            "(one an eye), calls from other threads=%llu | the eyes' flushes (their render work, on the main thread) %s",
+            when, s.flushes, s.otherThread, eyes);
+        return;
+    }
     Log("shadow prepass [%s]: mode=%s at=%s point lights=%s | flushes=%llu pre-passes=%llu | maps=%llu: rendered "
         "early=%llu (point lights %llu) in %llu sides, up to date=%llu, point lights left to the game=%llu, no room=%llu, "
         "too many=%llu; geometry-shader lights=%llu | casters=%llu items=%llu, most render objects in a frame=%d of %d",
@@ -1229,8 +1254,33 @@ void EndOfSide() {
 }
 
 // --- hooks -------------------------------------------------------------------------------------------------------------
+// Under the VR mod: the workers' setup at the outer flushes' entries (two a frame, one an eye), a test's commands, and
+// the flush as in the game, timed
+constexpr uint64_t kVrSteadyCycles = 300000000ull;  // 100 ms at the 3 GHz the reports' times assume
+void VrModEndEf3D(char* r, int flags) {
+    if (*g.t.level == 1 && GetCurrentThreadId() == g.mainThread) {
+        AnimUpdate_FlushEntry();       // (set up at the second flush)
+        ParticleUpdate_FlushEntry(r);  // (set up at the second flush)
+        ConsoleGate_OnFlushEntry();    // (a test's [Debug] Commands, counted in flushes)
+        ++g.st.flushes;
+        const uint64_t t0 = __rdtsc();
+        if (g.vrLastEntry && t0 - g.vrLastEntry < kVrSteadyCycles) {  // the last outer flush, with what followed it
+            g.vrSpanCycles += t0 - g.vrLastEntry;
+            g.vrFlushCycles += g.vrLastFlush;
+            ++g.vrTimed;
+        }
+        g.endEf3D(r, flags);
+        g.vrLastEntry = t0;
+        g.vrLastFlush = __rdtsc() - t0;
+        return;
+    }
+    if (GetCurrentThreadId() != g.mainThread) ++g.st.otherThread;
+    g.endEf3D(r, flags);
+}
+
 void EndEf3DHook(char* r, int flags) {
     if (!g.mainThread) g.mainThread = GetCurrentThreadId();
+    if (g.vrMod) return VrModEndEf3D(r, flags);
     if (!OnPartThread()) return g.endEf3D(r, flags);
     TraversalRecord_OnEndEf3D();  // (a traversal answered, FlushThreadRecord=on|beside: made now, its level then real)
     const int level = *g.t.level;
@@ -1521,6 +1571,11 @@ bool ShadowPrepass_Locate(char* base, ShadowPrepassTarget* out, const char** why
 
 void ShadowPrepass_OnModuleLoaded(const wchar_t* baseName, char* base, size_t size) {
     if (_wcsicmp(baseName, L"CryRenderD3D10.dll") != 0 || g.installed) return;
+    wchar_t vrMod[MAX_PATH];
+    g.vrMod = VrMod_Present(vrMod, MAX_PATH);  // (its DLL is in by now: the launcher loads it before CrySystem)
+    if (g.vrMod)
+        Log("%ls: the VR mod is loaded (%ls): the render thread and the shadow maps' parts stay off under it", baseName,
+            vrMod[0] ? vrMod : L"?");
     g.mode = ReadMode();
     if (g.mode == Mode::Off) return;
     g.at = ReadAt();
@@ -1532,6 +1587,23 @@ void ShadowPrepass_OnModuleLoaded(const wchar_t* baseName, char* base, size_t si
     const char* why = nullptr;
     if (!ShadowPrepass_Locate(base, &g.t, &why)) {
         Log("%ls: shadow pre-pass not applied: %s", baseName, why);
+        return;
+    }
+    if (g.vrMod) {
+        // (the mod hooks PrepareAllDepthMaps itself, at game start: that and PrepareDepthMap left alone)
+        HookSpec hook = {"EF_EndEf3D", g.t.endEf3D, reinterpret_cast<void*>(&EndEf3DHook),
+                         reinterpret_cast<void**>(&g.endEf3D)};
+        if (!InstallHooks(&hook, 1)) {
+            Log("%ls: under the VR mod: EF_EndEf3D's hook could not be written (no particle or animation workers)",
+                baseName);
+            return;
+        }
+        g.installed = true;
+        Log("%ls: under the VR mod: EF_EndEf3D +0x%X hooked for the particle and animation workers' setup alone (no "
+            "pre-pass, no render thread)",
+            baseName, unsigned(g.t.endEf3D - base));
+        AnimUpdate_Install(baseName);
+        ParticleUpdate_Install(baseName);
         return;
     }
     g.omni = !g.t.omniWhy;
